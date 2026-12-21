@@ -35,8 +35,6 @@ AI-StudyMate/
 ├── docs/
 │   ├── AI_StudyMate_Planning_Report.docx
 │   └── architecture-diagram.png
-├── .env.example
-├── .gitignore
 └── README.md
 ```
 
