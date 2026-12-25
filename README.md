@@ -109,24 +109,29 @@ streamlit run app.py
 
 ## 📌 Current Development Status
 
-**Stage 2 – Initial Implementation**
+### Stage 3 – Full Frontend Development (Streamlit UI)
 
-Completed:
-- Project setup and virtual environment configuration.
-- `.env`, `.env.example`, and `.gitignore` setup.
-- Gemini API connection tested successfully.
-- Basic Streamlit application created.
-- PDF upload functionality implemented.
-- PDF text extraction using PyMuPDF.
-- Page-wise text extraction with page numbers.
+**Completed:**
+- PDF upload interface with document processing button.
+- Document status indicator displaying the uploaded filename and page count.
+- Chat Q&A interface with question input and source page reference section.
+- Summary tab with a summary generation button and placeholder output.
+- Quiz tab with sample multiple-choice questions, submission functionality, and score display.
+- Progress Dashboard displaying topics covered, quiz performance, and areas for improvement.
+- Session state management for document processing and quiz results.
 
-Upcoming:
+**Note:** The frontend currently uses placeholder/dummy data for AI-generated features. Real AI and backend integration are pending.
+
+### Stage 4 – Upcoming: Backend Integration
+
 - Improve PDF processing and error handling.
 - Implement document chunking and embeddings.
 - Integrate ChromaDB for vector storage.
-- Develop source-backed document Q&A using RAG.
-- Add AI-powered summaries, quizzes, and flashcards.
+- Develop source-backed document Q&A using Retrieval-Augmented Generation (RAG).
+- Implement AI-powered summaries, quizzes, and flashcards.
 - Implement learning progress tracking using SQLite.
+
+
 
 ## 🎯 Project Goal
 
