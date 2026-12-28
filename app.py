@@ -6,7 +6,29 @@ import re
 import base64
 import html
 import streamlit.components.v1 as components
-
+from backend import (
+    chunk_pdf_pages,
+    generate_embeddings,
+    store_embeddings,
+    generate_answer,
+    generate_smart_summary,
+    generate_quiz,
+    generate_flashcards,
+    initialize_database,
+    save_quiz_attempt,
+    save_flashcard_review,
+    get_quiz_statistics,
+    get_flashcard_statistics,
+    get_recent_quiz_attempts,
+    get_recent_flashcard_reviews,
+    get_topics_covered,
+    save_document_record,
+    get_recent_documents,
+    get_document_count,
+    get_document_quiz_statistics,
+    get_document_flashcard_statistics,
+    get_document_content
+)
 
 st.set_page_config(
     page_title = "AI StudyMate",
@@ -29,6 +51,8 @@ defaults = {
 for key, value in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = value
+# Initialize SQLite learning database
+initialize_database()
 
 dark_mode = st.session_state.theme == "Dark"
 
@@ -508,7 +532,7 @@ if st.session_state.active_page == "Home":
                 type="primary",
                 use_container_width=True
             ):
-                st.session_state.show_upload = True
+                st.session_state.upload_requested = True
                 st.rerun()
 
         with button2:
@@ -516,12 +540,31 @@ if st.session_state.active_page == "Home":
                 "▷ Continue Learning",
                 use_container_width=True
             ):
-                if st.session_state.document_processed:
-                    st.session_state.active_page = "AI Assistant"
-                    st.rerun()
+                recent_documents = get_recent_documents(limit=1)
+
+                if recent_documents:
+                    latest_document = recent_documents[0]
+                    latest_name = latest_document["document_name"]
+
+                    saved_pages = get_document_content(latest_name)
+
+                    if saved_pages:
+                        st.session_state.document_name = latest_name
+                        st.session_state.extracted_pages = saved_pages
+                        st.session_state.document_processed = True
+                        st.session_state.document_uploaded_at = (
+                            latest_document["uploaded_at"]
+                        )
+
+                        st.session_state.active_page = "AI Assistant"
+                        st.rerun()
+
+                    else:
+                        st.warning(
+                            "Please upload and process this PDF again."
+                        )
                 else:
                     st.info("Upload a PDF to start learning.")
-
     # RIGHT SIDE - PDF UPLOAD
 
     with right:
@@ -568,7 +611,8 @@ if st.session_state.active_page == "Home":
                 """,
                 unsafe_allow_html=True
             )
-
+            if st.session_state.get("upload_requested", False):
+                st.info("📄 Choose your study PDF below to get started.")
             uploaded_file = st.file_uploader(
                 "Browse Files",
                 type=["pdf"],
@@ -629,17 +673,43 @@ if st.session_state.active_page == "Home":
                                     "page_number": page_number,
                                     "text": re.sub(r"[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFD]", " ", page.get_text())
                                 })
+                            # Split PDF text into chunks
+                            with st.spinner("Preparing document chunks..."):
+                                chunks = chunk_pdf_pages(extracted_pages)
+
+                            if not chunks:
+                                raise ValueError("No readable text found in this PDF.")
+
+                            # Generate embeddings
+                            with st.spinner("Generating AI embeddings..."):
+                                embedded_chunks = generate_embeddings(chunks)
+
+                            # Store embeddings in ChromaDB
+                            with st.spinner("Saving document to database..."):
+                                stored_count = store_embeddings(
+                                    embedded_chunks,
+                                    uploaded_file.name
+                                )
 
                         st.session_state.extracted_pages = extracted_pages
                         st.session_state.document_bytes = uploaded_file.getvalue()
                         st.session_state.document_name = uploaded_file.name
                         st.session_state.document_size = f"{file_size:.2f} MB"
+
                         st.session_state.document_uploaded_at = (
                             datetime.now().strftime("%d %b %Y")
                         )
+
                         st.session_state.document_processed = True
 
-                        
+                        # Save document history in SQLite
+                        save_document_record(
+                            document_name=uploaded_file.name,
+                            page_count=len(extracted_pages),
+                            uploaded_at=st.session_state.document_uploaded_at,
+                            document_bytes=uploaded_file.getvalue(),
+                            extracted_pages=extracted_pages
+                        )      
                     except Exception as e:
                         st.error(f"Processing failed: {e}")
 
@@ -673,51 +743,44 @@ if st.session_state.active_page == "Home":
     st.write("")
     st.write("")
 
+    quiz_stats = get_quiz_statistics()
+    flashcard_stats = get_flashcard_statistics()
+
+    document_count = get_document_count()
+
+    topics_count = get_topics_covered()
+    quiz_count = quiz_stats["total_attempts"] or 0
+    average_score = quiz_stats["average_score"]
+
     stat1, stat2, stat3, stat4 = st.columns(4)
 
     with stat1:
         with st.container(border=True):
             st.markdown("### 📄")
-            document_count = 1 if st.session_state.document_processed else 0
-            st.metric(
-                label="Documents",
-                value=document_count
-            )
+            st.metric("Documents", document_count)
 
     with stat2:
         with st.container(border=True):
             st.markdown("### 📖")
-            st.metric(
-                label="Topics Covered",
-                value="—"
-            )
+            st.metric("Topics Covered", topics_count)
 
     with stat3:
         with st.container(border=True):
             st.markdown("### ☑️")
-            st.metric(
-                label="Quizzes Taken",
-                value="—"
-            )
+            st.metric("Quizzes Taken", quiz_count)
 
     with stat4:
         with st.container(border=True):
             st.markdown("### 📊")
             st.metric(
-                label="Average Score",
-                value="—"
+                "Average Score",
+                f"{average_score:.1f}%"
+                if average_score is not None else "—"
             )
-
-
-    # ==========================
     # QUICK ACCESS SECTION
-    # ==========================
 
     st.write("")
-    st.write("")
-
     st.subheader("⚡ Quick Access")
-    st.caption("Jump into your study tools")
 
     quick1, quick2, quick3, quick4 = st.columns(4)
 
@@ -772,72 +835,72 @@ if st.session_state.active_page == "Home":
     st.write("")
     st.write("")
 
-    left, right = st.columns([1.5, 1.1], gap="large")
+    left, right = st.columns([1.2, 1], gap="large")
 
     # RECENT DOCUMENTS
     with left:
         st.subheader("🕒 Recent Documents")
-        st.caption("Your recently uploaded study materials")
+        st.caption("Your recently processed study materials")
+
+        recent_documents = get_recent_documents(limit=5)
 
         with st.container(border=True):
 
-            if st.session_state.document_processed:
+            if recent_documents:
 
-                col1, col2 = st.columns([3, 1])
+                for index, document in enumerate(recent_documents):
 
-                with col1:
-                    st.markdown("### 📕")
-                    st.markdown(f"**{st.session_state.document_name}**")
+                    col1, col2 = st.columns([3, 1])
 
-                    st.caption(
-                        f"Uploaded: {st.session_state.document_uploaded_at} "
-                        f"· {len(st.session_state.extracted_pages)} pages"
-                    )
+                    with col1:
+                        st.markdown("### 📕")
+                        st.markdown(f"**{document['document_name']}**")
 
-                with col2:
-                    st.write("")
+                        st.caption(
+                            f"{document['page_count']} pages "
+                            f"· Processed: {document['processed_at']}"
+                        )
 
-                    if st.button(
-                        "Open →",
-                        key="open_recent_document",
-                        use_container_width=True
-                    ):
-                        st.session_state.active_page = "Document Viewer"
-                        st.rerun()
+                    with col2:
+                        st.write("")
+
+                        if (
+                            st.session_state.document_processed
+                            and document["document_name"]
+                            == st.session_state.document_name
+                            and st.button(
+                                "Open →",
+                                key=f"open_recent_{index}",
+                                use_container_width=True
+                            )
+                        ):
+                            st.session_state.active_page = "Document Viewer"
+                            st.rerun()
+
+                    if index < len(recent_documents) - 1:
+                        st.divider()
 
             else:
                 st.markdown(
-                    f"""
+                    """
                     <div style="
                         text-align:center;
                         padding:35px 15px;
-                        border:1px dashed #A78BFA;
-                        border-radius:14px;
-                        background:{upload_bg};
                     ">
                         <div style="font-size:35px;">📚</div>
-                        <h4 style="color:#A78BFA;">No documents yet</h4>
-                        <p style="color:{muted};">
-                            Upload your first study material to get started.
-                        </p>
+                        <h4>No documents yet</h4>
+                        <p>Process your first PDF to build your document history.</p>
                     </div>
                     """,
                     unsafe_allow_html=True
                 )
-
     # LEARNING PROGRESS
     with right:
         st.subheader("🎯 Your Learning Progress")
 
         with st.container():
             st.markdown("### Learning Overview")
-
-            document_count = (
-                1 if st.session_state.document_processed else 0
-            )
-
             st.caption("Your study activity at a glance")
-
             progress_value = 100 if document_count else 0
 
             st.markdown(
@@ -866,9 +929,18 @@ if st.session_state.active_page == "Home":
 
             activity = [
                 ("📄", "Documents Processed", str(document_count)),
-                ("📚", "Topics Covered", "—"),
-                ("🧠", "Quizzes Taken", "—"),
-                ("🔄", "Revision Pending", "—")
+                ("📚", "Topics Covered", str(topics_count)),
+                ("🧠", "Quizzes Taken", str(quiz_count)),
+                (
+                    "📊",
+                    "Average Score",
+                    f"{average_score:.1f}%" if average_score is not None else "—"
+                ),
+                (
+                    "🔄",
+                    "Revision Pending",
+                    str(flashcard_stats["revision_cards"] or 0)
+                )
             ]
 
             for icon, label, value in activity:
@@ -1114,28 +1186,53 @@ if st.session_state.active_page == "AI Assistant":
                 st.session_state.pending_question = None
 
             # Process the question
+            
             if question:
-
                 st.session_state.chat_history.append(
                     {
                         "role": "user",
                         "content": question
                     }
                 )
+                try:
+                    with st.spinner("AI StudyMate is reading your document..."):
 
-                st.session_state.chat_history.append(
-                    {
-                        "role": "assistant",
-                        "content": (
-                            "Your question has been received! "
-                            "Real PDF-based AI answers will be "
-                            "connected during backend integration."
+                        result = generate_answer(
+                            question,
+                            st.session_state.document_name
                         )
-                    }
-                )
+
+                        answer = result["answer"]
+
+                        if result["sources"]:
+                            source_text = ", ".join(
+                                str(page) for page in result["sources"]
+                            )
+
+                            answer += (
+                                f"\n\n**📄 Sources:** PDF page {source_text}"
+                            )
+
+                    st.session_state.chat_history.append(
+                        {
+                            "role": "assistant",
+                            "content": answer
+                        }
+                    )
+
+                except Exception as e:
+                    import traceback
+
+                    traceback.print_exc()
+
+                    st.session_state.chat_history.append(
+                        {
+                            "role": "assistant",
+                            "content": f"Sorry, something went wrong: {e}"
+                        }
+                    )
 
                 st.rerun()
-
 
 
     
@@ -1231,131 +1328,186 @@ elif st.session_state.active_page == "Study Tools":
 
         with quiz_tab:
 
-            st.subheader("📝 Create Your Quiz")
+            st.subheader("📝 AI Quiz Generator")
 
-            st.write(
-                "Customize your quiz according to your learning goals."
-            )
+            if not st.session_state.get("document_processed", False):
+                st.info("Upload and process a PDF before generating a quiz.")
 
-            with st.container(border=True):
-
-                st.markdown("#### Quiz Preferences")
-
+            else:
+                # Quiz settings
                 col1, col2 = st.columns(2)
 
                 with col1:
-
-                    question_count = st.slider(
-                        "Number of questions",
-                        min_value=5,
-                        max_value=30,
-                        value=10,
-                        step=5,
-                        key="quiz_question_count"
-                    )
-
-                    difficulty = st.selectbox(
-                        "Difficulty level",
-                        ["Easy", "Medium", "Hard", "Mixed"],
-                        key="quiz_difficulty"
-                    )
-
-                    question_types = st.multiselect(
-                        "Question formats",
-                        [
-                            "Multiple Choice",
-                            "True / False"
-                        ],
-                        default=["Multiple Choice"],
-                        key="quiz_question_types"
+                    num_questions = st.selectbox(
+                        "Number of Questions",
+                        [5, 10, 15],
+                        key="quiz_num_questions"
                     )
 
                 with col2:
-
-                    quiz_scope = st.selectbox(
-                        "Quiz content",
-                        [
-                            "Entire Document",
-                            "Selected Pages"
-                        ],
-                        key="quiz_scope"
+                    difficulty = st.selectbox(
+                        "Difficulty Level",
+                        ["Easy", "Medium", "Hard"],
+                        key="quiz_difficulty"
                     )
 
-                    if quiz_scope == "Selected Pages":
-
-                        quiz_pages = st.multiselect(
-                            "Select PDF pages",
-                            options=[
-                                page["page_number"]
-                                for page in st.session_state.extracted_pages
-                            ],
-                            default=[],
-                            key="quiz_pages"
-                        )
-
-                    else:
-                        quiz_pages = [
-                            page["page_number"]
-                            for page in st.session_state.extracted_pages
-                        ]
-
-                    show_hints = st.checkbox(
-                        "Enable hints",
-                        value=True,
-                        key="quiz_hints"
-                    )
-
-                    show_explanations = st.checkbox(
-                        "Show answer explanations",
-                        value=True,
-                        key="quiz_explanations"
-                    )
-
-                st.divider()
-
+                # Generate quiz
                 if st.button(
-                    "✨ Generate My Quiz",
+                    "✨ Generate Quiz",
                     type="primary",
                     use_container_width=True,
-                    disabled=(
-                        not question_types or not quiz_pages
-                    )
+                    key="generate_ai_quiz"
                 ):
 
-                    st.session_state.quiz_preferences = {
-                        "question_count": question_count,
-                        "difficulty": difficulty,
-                        "question_types": question_types,
-                        "pages": quiz_pages,
-                        "show_hints": show_hints,
-                        "show_explanations": show_explanations
-                    }
+                    try:
+                        # Collect extracted PDF text
+                        pdf_text = "\n\n".join(
+                            page["text"]
+                            for page in st.session_state.extracted_pages
+                            if page.get("text")
+                        )
 
-                    st.info(
-                        "Your quiz preferences are saved. "
-                        "Gemini question generation will be connected next."
-                    )
+                        with st.spinner("AI StudyMate is preparing your quiz..."):
+                            quiz = generate_quiz(
+                                text=pdf_text,
+                                num_questions=num_questions,
+                                difficulty=difficulty
+                            )
 
-            st.write("")
+                        st.session_state.ai_quiz = quiz
+                        st.session_state.quiz_answers = {}
+                        st.session_state.quiz_submitted = False
+                        st.session_state.quiz_score = None
 
-            st.markdown("#### How it works")
+                        st.success("Your quiz is ready!")
 
-            step1, step2, step3 = st.columns(3)
+                    except Exception as e:
+                        st.error(f"Quiz generation failed: {e}")
 
-            with step1:
-                st.markdown("### 01")
-                st.markdown("**Customize**")
-                st.caption("Choose your quiz preferences.")
+                # Display generated quiz
+                quiz = st.session_state.get("ai_quiz")
 
-            with step2:
-                st.markdown("### 02")
-                st.markdown("**Generate**")
-                st.caption("Create questions from your PDF.")
+                if quiz:
 
-            with step3:
-                st.markdown("### 03")
-                st.markdown("**Practise**")
-                st.caption("Answer questions and check your score.")
+                    st.divider()
+                    st.subheader("Your Quiz")
+
+                    questions = quiz["questions"]
+
+                    if not st.session_state.get("quiz_submitted", False):
+
+                        with st.form("ai_quiz_answer_form"):
+
+                            selected_answers = {}
+
+                            for index, question in enumerate(questions):
+
+                                st.markdown(
+                                    f"**Question {index + 1}: "
+                                    f"{question['question']}**"
+                                )
+
+                                selected_answers[index] = st.radio(
+                                    "Choose your answer:",
+                                    question["options"],
+                                    index=None,
+                                    key=f"ai_quiz_question_{index}"
+                                )
+
+                                st.divider()
+
+                            submitted = st.form_submit_button(
+                                "Submit Quiz",
+                                type="primary",
+                                use_container_width=True
+                            )
+
+                            if submitted:
+
+                                st.session_state.quiz_answers = selected_answers
+                                st.session_state.quiz_submitted = True
+
+                                score = sum(
+                                    1
+                                    for index, question in enumerate(questions)
+                                    if selected_answers[index] == question["correct_answer"]
+                                )
+
+                                st.session_state.quiz_score = score
+
+                                # Save quiz attempt to SQLite
+                                try:
+                                    save_quiz_attempt(
+                                        document_name=st.session_state.document_name,
+                                        score=score,
+                                        total_questions=len(questions),
+                                        difficulty=difficulty
+                                    )
+
+                                    st.session_state.quiz_saved = True
+
+                                except Exception as e:
+                                    st.error(f"Could not save quiz progress: {e}")
+
+                                st.rerun()
+
+                    else:
+
+                        # Display score
+                        score = st.session_state.quiz_score
+                        total = len(questions)
+
+                        st.metric(
+                            "Your Score",
+                            f"{score}/{total}"
+                        )
+
+                        st.progress(score / total)
+
+                        if score == total:
+                            st.success("Excellent! You got every answer correct!")
+                        elif score >= total / 2:
+                            st.success("Good work! Keep practising.")
+                        else:
+                            st.info("Keep learning. You can improve with practice!")
+
+                        # Display answer explanations
+                        st.subheader("Answer Review")
+
+                        for index, question in enumerate(questions):
+
+                            selected = st.session_state.quiz_answers[index]
+                            correct = question["correct_answer"]
+
+                            st.markdown(
+                                f"**Question {index + 1}: {question['question']}**"
+                            )
+
+                            if selected == correct:
+                                st.success(f"Correct: {correct}")
+                            else:
+                                st.error(
+                                    f"Your answer: {selected or 'Not answered'}"
+                                )
+                                st.info(f"Correct answer: {correct}")
+
+                            st.write(
+                                f"**Explanation:** {question['explanation']}"
+                            )
+
+                            st.divider()
+
+                        if st.button(
+                            "🔄 Generate Another Quiz",
+                            use_container_width=True,
+                            key="regenerate_ai_quiz"
+                        ):
+                            st.session_state.ai_quiz = None
+                            st.session_state.quiz_answers = {}
+                            st.session_state.quiz_submitted = False
+                            st.session_state.quiz_score = None
+                            st.rerun()
+
 
         # ==================================
         # FLASHCARDS
@@ -1363,89 +1515,138 @@ elif st.session_state.active_page == "Study Tools":
 
         with flashcard_tab:
 
-            st.subheader("📚 Flashcard Studio")
+            # ==========================================
+            # AI FLASHCARD GENERATOR
+            # ==========================================
 
-            st.write(
-                "Create digital flashcards to remember "
-                "definitions and important concepts."
-            )
+            st.subheader("🎴 AI Flashcard Generator")
 
-            with st.container(border=True):
+            if not st.session_state.get("document_processed", False):
+                st.info("Upload and process a PDF before generating flashcards.")
 
-                st.markdown("#### Flashcard Preferences")
-
-                card_count = st.slider(
-                    "Number of flashcards",
-                    min_value=5,
-                    max_value=30,
-                    value=10,
-                    step=5,
-                    key="flashcard_count"
+            else:
+                num_cards = st.selectbox(
+                    "Number of Flashcards",
+                    [5, 10, 15],
+                    key="flashcard_num_cards"
                 )
-
-                card_scope = st.selectbox(
-                    "Content selection",
-                    [
-                        "Entire Document",
-                        "Selected Pages"
-                    ],
-                    key="flashcard_scope"
-                )
-
-                if card_scope == "Selected Pages":
-
-                    flashcard_pages = st.multiselect(
-                        "Choose pages for flashcards",
-                        options=[
-                            page["page_number"]
-                            for page in st.session_state.extracted_pages
-                        ],
-                        default=[],
-                        key="flashcard_pages"
-                    )
-
-                else:
-
-                    flashcard_pages = [
-                        page["page_number"]
-                        for page in st.session_state.extracted_pages
-                    ]
 
                 if st.button(
                     "✨ Generate Flashcards",
                     type="primary",
                     use_container_width=True,
-                    disabled=not flashcard_pages
+                    key="generate_ai_flashcards"
                 ):
+                    try:
+                        pdf_text = "\n\n".join(
+                            page["text"]
+                            for page in st.session_state.extracted_pages
+                            if page.get("text")
+                        )
 
-                    st.session_state.flashcard_preferences = {
-                        "card_count": card_count,
-                        "pages": flashcard_pages
-                    }
+                        with st.spinner("AI StudyMate is creating your flashcards..."):
+                            result = generate_flashcards(
+                                text=pdf_text,
+                                num_cards=num_cards
+                            )
 
-                    st.info(
-                        "Your flashcard preferences are saved. "
-                        "Gemini flashcard generation will be connected next."
-                    )
+                        st.session_state.ai_flashcards = result["flashcards"]
+                        st.session_state.flashcard_index = 0
 
-            st.divider()
+                        st.success("Your flashcards are ready!")
 
-            st.markdown("#### How to use Flashcards")
+                    except Exception as e:
+                        st.error(f"Flashcard generation failed: {e}")
 
-            st.markdown(
-                """
-                1. Read the question or concept.
-                2. Think of the answer yourself.
-                3. Reveal the answer.
-                4. Mark the card as **Known** or **Need Revision**.
-                """
-            )
+                flashcards = st.session_state.get("ai_flashcards", [])
 
-            st.info(
-                "Your flashcards will appear here after "
-                "the generation feature is connected."
-            )
+                if flashcards:
+                    st.divider()
 
+                    index = st.session_state.get("flashcard_index", 0)
+                    card = flashcards[index]
+
+                    st.caption(f"Card {index + 1} of {len(flashcards)}")
+                    st.progress((index + 1) / len(flashcards))
+
+                    st.markdown(f"**Topic:** {card['topic']}")
+
+                    with st.container(border=True):
+                        st.markdown("### ❓ Question")
+                        st.write(card["question"])
+
+                        with st.expander("Reveal Answer"):
+                            st.markdown("### 💡 Answer")
+                            st.write(card["answer"])
+
+                    st.markdown("### How well did you remember?")
+
+                    review_col1, review_col2 = st.columns(2)
+
+                    with review_col1:
+                        if st.button(
+                            "✅ I Know This",
+                            use_container_width=True,
+                            key=f"known_card_{index}"
+                        ):
+                            try:
+                                save_flashcard_review(
+                                    document_name=st.session_state.document_name,
+                                    topic=card["topic"],
+                                    question=card["question"],
+                                    review_status="Known"
+                                )
+
+                                st.success("Great! Your progress has been saved.")
+
+                            except Exception as e:
+                                st.error(f"Could not save review: {e}")
+
+                    with review_col2:
+                        if st.button(
+                            "📌 Needs Revision",
+                            use_container_width=True,
+                            key=f"revision_card_{index}"
+                        ):
+                            try:
+                                save_flashcard_review(
+                                    document_name=st.session_state.document_name,
+                                    topic=card["topic"],
+                                    question=card["question"],
+                                    review_status="Needs Revision"
+                                )
+
+                                st.success("Added to your revision activity.")
+
+                            except Exception as e:
+                                st.error(f"Could not save review: {e}")
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+                        if st.button(
+                            "⬅️ Previous",
+                            disabled=index == 0,
+                            use_container_width=True
+                        ):
+                            st.session_state.flashcard_index -= 1
+                            st.rerun()
+
+                    with col2:
+                        if st.button(
+                            "Next ➡️",
+                            disabled=index == len(flashcards) - 1,
+                            use_container_width=True
+                        ):
+                            st.session_state.flashcard_index += 1
+                            st.rerun()
+
+                    if st.button(
+                        "🔄 Generate New Flashcards",
+                        use_container_width=True
+                    ):
+                        st.session_state.ai_flashcards = []
+                        st.session_state.flashcard_index = 0
+                        st.rerun()
 
 # ==========================================
 # SMART SUMMARY PAGE
@@ -1469,8 +1670,15 @@ elif st.session_state.active_page == "Smart Summary":
         st.info("Upload and process a PDF first to generate your Smart Summary.")
 
     else:
+        document_name = st.session_state.document_name
+        pages = get_document_content(document_name)
 
-        pages = st.session_state.extracted_pages
+        if not pages:
+            st.warning(
+                "This document does not have saved extracted content yet. "
+                "Please upload and process it again."
+            )
+            st.stop()
 
         # Combine extracted PDF text
         full_text = "\n".join(
@@ -1610,6 +1818,7 @@ elif st.session_state.active_page == "Smart Summary":
                 selected_text
             ).strip()
 
+            
             if st.button(
                 "✨ Generate Visual Summary",
                 type="primary",
@@ -1617,15 +1826,29 @@ elif st.session_state.active_page == "Smart Summary":
                 disabled=not selected_text
             ):
 
-                st.session_state.summary_generated = True
-                st.session_state.summary_for_document = (
-                    st.session_state.document_name
-                )
+                try:
+                    with st.spinner("AI StudyMate is generating your summary..."):
+                        ai_summary = generate_smart_summary(
+                            text=selected_text,
+                            summary_type=summary_type,
+                            language=language
+                        )
 
-                st.session_state.summary_text = selected_text
-                st.session_state.selected_concept = None
+                    st.session_state.summary_generated = True
+                    st.session_state.summary_for_document = (
+                        st.session_state.document_name
+                    )
+                    st.session_state.summary_text = selected_text
+                    st.session_state.summary_result = ai_summary
+                    st.session_state.summary_type_used = summary_type
+                    st.session_state.summary_language_used = language
+                    st.session_state.selected_concept = None
 
-                st.rerun()
+                    st.success("AI summary generated successfully!")
+
+                except Exception as e:
+                    st.error(f"Summary generation failed: {e}")
+
 
             # Only show results for the document used to generate them
             summary_ready = (
@@ -1682,392 +1905,98 @@ elif st.session_state.active_page == "Smart Summary":
                     "⭐ Important Points"
                 ])
 
-                # ==================================
-                # TAB 1 - OVERVIEW
-                # ==================================
+                
+                summary_result = st.session_state.get("summary_result")
 
+                # ----------------------------------
+                # TAB 1: OVERVIEW
+                # ----------------------------------
                 with tab1:
 
-                    st.subheader("Your Document at a Glance")
+                    st.subheader("📝 Document Overview")
 
-                    metric1, metric2, metric3 = st.columns(3)
-
-                    with metric1:
-                        st.metric(
-                            "Pages",
-                            len(selected_page_data)
-                        )
-
-                    with metric2:
-                        st.metric(
-                            "Words",
-                            f"{len(selected_text.split()):,}"
-                        )
-
-                    with metric3:
-                        st.metric(
-                            "Key Terms",
-                            len(summary_keywords)
-                        )
-
-                    st.divider()
-
-                    st.subheader("📊 Most Frequent Topics")
-
-                    if summary_keywords:
-
-                        max_frequency = max(count for _, count in summary_keywords) or 1
-
-                        chart_html = f"""
-                        <div style="
-                            background: {surface};
-                            border: 1px solid {border};
-                            border-radius: 16px;
-                            padding: 20px;
-                        ">
-                        """
-
-                        for keyword, frequency in summary_keywords:
-
-                            width = (frequency / max_frequency) * 100
-
-                            chart_html += f"""
-                            <div style="
-                                display: grid;
-                                grid-template-columns: 130px 1fr 35px;
-                                align-items: center;
-                                gap: 12px;
-                                margin: 13px 0;
-                                color: {text};
-                                font-size: 13px;
-                            ">
-
-                                <span>{html.escape(keyword.title())}</span>
-
-                                <div style="
-                                    background: {border};
-                                    height: 12px;
-                                    border-radius: 20px;
-                                    overflow: hidden;
-                                ">
-                                    <div style="
-                                        width: {width:.1f}%;
-                                        height: 100%;
-                                        background: linear-gradient(90deg, #A78BFA, #7C3AED);
-                                        border-radius: 20px;
-                                    "></div>
-                                </div>
-
-                                <span style="color: {muted}; text-align: right;">
-                                    {frequency}
-                                </span>
-
-                            </div>
-                            """
-
-                        chart_html += "</div>"
-
-                        st.html(chart_html)
-
+                    if summary_result:
+                        st.markdown(summary_result["overview"])
                     else:
-                        st.info("Not enough readable text to display topic frequency.")
+                        st.info("Generate a summary to see the document overview.")
 
-                    st.subheader("📝 Document Introduction")
 
-                    if summary_sentences:
-                        intro_count = 2 if summary_type == "Short" else 3 if summary_type == "Exam-focused" else 5
-                        intro_preview = html.escape(" ".join(summary_sentences[:intro_count]))
-                        st.markdown(
-                            f'<div class="summary-intro">{intro_preview}</div>',
-                            unsafe_allow_html=True
-                        )
-                        st.caption(
-                            "Preview generated from extracted PDF text. "
-                            "AI-written summaries will be connected during backend integration."
-                        )
-
-                    st.divider()
-
-                    st.subheader("✨ Frequently Mentioned Terms")
-
-                    if summary_keywords:
-
-                        takeaway_columns = st.columns(2)
-
-                        for index, (word, count) in enumerate(
-                            summary_keywords[:6]
-                        ):
-
-                            with takeaway_columns[index % 2]:
-
-                                with st.container(border=True):
-
-                                    st.markdown(
-                                        f"### {word.title()}"
-                                    )
-
-                                    st.caption(
-                                        f"Appears {count} times in the selected text."
-                                    )
-
-                    st.caption(
-                        "These cards show term frequency only; they are not AI-generated takeaways."
-                    )
-
-                # ==================================
-                # TAB 2 - KEY CONCEPTS
-                # ==================================
-
+                # ----------------------------------
+                # TAB 2: KEY CONCEPTS
+                # ----------------------------------
                 with tab2:
 
-                    st.subheader("🧠 Explore Key Concepts")
+                    st.subheader("💡 Key Concepts")
 
-                    st.write(
-                        "Select a concept to explore its surrounding "
-                        "text and PDF page reference."
-                    )
+                    if summary_result:
 
-                    if summary_keywords:
+                        concepts = summary_result["key_concepts"]
 
-                        concept_columns = st.columns(2)
+                        if concepts:
+                            for index, concept in enumerate(concepts, start=1):
 
-                        for index, (word, count) in enumerate(
-                            summary_keywords[:8]
-                        ):
-
-                            with concept_columns[index % 2]:
-
-                                if st.button(
-                                    f"💡 {word.title()}  ·  {count}",
-                                    key=f"concept_{index}",
-                                    use_container_width=True
+                                with st.expander(
+                                    f"📌 {index}. {concept['concept']}",
+                                    expanded=False
                                 ):
-
-                                    st.session_state.selected_concept = word
-
-                        if (
-                            st.session_state.get("selected_concept") not in
-                            [word for word, count in summary_keywords]
-                        ):
-                            st.session_state.selected_concept = summary_keywords[0][0]
-
-                        selected_concept = st.session_state.selected_concept
-
-                        st.divider()
-
-                        st.subheader(
-                            f"📌 {selected_concept.title()}"
-                        )
-
-                        matching_sentences = [
-                            sentence
-                            for sentence in summary_sentences
-                            if selected_concept in sentence.lower()
-                        ]
-
-                        if matching_sentences:
-
-                            st.markdown("**Related information from your PDF**")
-
-                            for sentence in matching_sentences[:5]:
-                                st.info(sentence)
+                                    st.write(concept["explanation"])
 
                         else:
-                            st.caption(
-                                "No matching explanation was found."
-                            )
-
-                        matching_pages = [
-                            page["page_number"]
-                            for page in selected_page_data
-                            if selected_concept in
-                            page.get("text", "").lower()
-                        ]
-
-                        if matching_pages:
-
-                            st.markdown(
-                                "**Found on PDF pages:** "
-                                + ", ".join(map(str, matching_pages))
-                            )
-
-                        st.caption(
-                            "Select another concept above to explore it."
-                        )
+                            st.info("No key concepts were generated.")
 
                     else:
-
-                        st.info("No concepts could be identified.")
-
-                    st.divider()
-
-                    st.subheader("🕸️ Interactive Concept Map")
-
-                    st.caption(
-                        "Explore the most frequently mentioned concepts in your document."
-                    )
-
-                    if summary_keywords:
-
-                        concept_options = [
-                            word for word, count in summary_keywords
-                        ]
-
-                        selected_map_concept = st.selectbox(
-                            "Select a concept to explore",
-                            concept_options,
-                            key="concept_map_selector"
-                        )
-
-                        
-                        # Prepare concept nodes before building the HTML
-                        concept_nodes_html = ""
-
-                        for word in concept_options:
-                            concept_nodes_html += f"""
-                                <div class="concept-map-node">
-                                    {html.escape(word.title())}
-                                </div>
-                            """
-
-                        concept_map_html = f"""
-                        <div class="concept-map">
-
-                            <div class="concept-map-center">
-                                {html.escape(st.session_state.document_name)}
-                            </div>
-
-                            <div class="concept-map-nodes">
-                                {concept_nodes_html}
-                            </div>
-
-                        </div>
-                        """
-
-                        st.html(concept_map_html)
+                        st.info("Generate a summary to explore key concepts.")
 
 
-                        st.markdown(f"### 📌 {selected_map_concept.title()}")
-
-                        related = [
-                            sentence for sentence in summary_sentences
-                            if selected_map_concept in sentence.lower()
-                        ]
-
-                        if related:
-                            for sentence in related[:5]:
-                                st.info(sentence)
-                        else:
-                            st.caption("No related passages were found.")
-
-                    else:
-                        st.info("No concepts are available yet.")
-                # ==================================
-                # TAB 3 - CHAPTER-WISE
-                # ==================================
-
+                # ----------------------------------
+                # TAB 3: CHAPTER-WISE SUMMARY
+                # ----------------------------------
                 with tab3:
 
-                    st.subheader("📚 Explore Your Document by Pages")
+                    st.subheader("📚 Chapter-wise Summary")
 
-                    st.caption(
-                        "Until chapter detection is added, content is "
-                        "organized into groups of three PDF pages."
-                    )
+                    if summary_result:
 
-                    page_groups = [
-                        selected_page_data[i:i + 3]
-                        for i in range(
-                            0,
-                            len(selected_page_data),
-                            3
-                        )
-                    ]
+                        chapters = summary_result["chapter_wise"]
 
-                    for index, group in enumerate(page_groups):
+                        if chapters:
+                            for index, chapter in enumerate(chapters, start=1):
 
-                        first_page = group[0]["page_number"]
-                        last_page = group[-1]["page_number"]
+                                with st.expander(
+                                    f"📖 {index}. {chapter['title']}",
+                                    expanded=False
+                                ):
+                                    st.write(chapter["summary"])
 
-                        with st.expander(
-                            f"📖 Section {index + 1} · "
-                            f"Pages {first_page}–{last_page}"
-                        ):
-
-                            for page in group:
-
-                                page_text = page.get(
-                                    "text",
-                                    ""
-                                ).strip()
-
-                                st.markdown(
-                                    f"**Page {page['page_number']}**"
-                                )
-
-                                if page_text:
-
-                                    st.write(
-                                        page_text[:1100]
-                                        + (
-                                            "..."
-                                            if len(page_text) > 1100
-                                            else ""
-                                        )
-                                    )
-
-                                else:
-
-                                    st.caption(
-                                        "No readable text on this page."
-                                    )
-
-                                st.divider()
-
-                # ==================================
-                # TAB 4 - IMPORTANT POINTS
-                # ==================================
-
-                with tab4:
-
-                    st.subheader("⭐ Important Revision Points")
-
-                    st.write(
-                        "Review sentences and terms extracted "
-                        "from your uploaded document."
-                    )
-
-                    if summary_sentences:
-
-                        for index, sentence in enumerate(
-                            summary_sentences[:15],
-                            start=1
-                        ):
-
-                            with st.container(border=True):
-
-                                st.markdown(
-                                    f"**Point {index}**"
-                                )
-
-                                st.write(sentence)
+                        else:
+                            st.info("No sections were generated.")
 
                     else:
+                        st.info("Generate a summary to view chapter-wise content.")
 
-                        st.info(
-                            "No readable revision points were found."
-                        )
 
-                    st.divider()
+                # ----------------------------------
+                # TAB 4: IMPORTANT POINTS
+                # ----------------------------------
+                with tab4:
 
-                    st.subheader("📌 Important Terms")
+                    st.subheader("⭐ Important Points")
 
-                    for word, count in summary_keywords:
+                    if summary_result:
 
-                        st.markdown(
-                            f"- **{word.title()}** — "
-                            f"appears {count} times."
-                        )
+                        points = summary_result["important_points"]
+
+                        if points:
+                            for point in points:
+                                st.markdown(f"- {point}")
+
+                        else:
+                            st.info("No important points were generated.")
+
+                    else:
+                        st.info("Generate a summary to see important revision points.")
+
+                                
 
                 # ----------------------------------
                 # DOWNLOAD NOTES
@@ -2123,9 +2052,41 @@ elif st.session_state.active_page == "Analytics":
 
     else:
 
-        pages = st.session_state.extracted_pages
-        document_name = st.session_state.document_name
+        available_documents = get_recent_documents(limit=100)
 
+        document_names = list(dict.fromkeys(
+            document["document_name"]
+            for document in available_documents
+        ))
+
+        if not document_names:
+            st.info("No processed documents found.")
+            st.stop()
+
+        current_document = st.session_state.document_name
+
+        default_index = (
+            document_names.index(current_document)
+            if current_document in document_names
+            else 0
+        )
+
+        selected_document = st.selectbox(
+            "📂 Select a document to analyse",
+            options=document_names,
+            index=default_index,
+            key="analytics_document_selector"
+        )
+
+        document_name = selected_document
+
+        quiz_stats = get_document_quiz_statistics(document_name)
+        flashcard_stats = get_document_flashcard_statistics(document_name)
+
+        pages = get_document_content(document_name) or []
+        if not pages:
+            st.warning("No saved content found for this document. Please process it again.")
+            st.stop()
         # --------------------------------------
         # DOCUMENT ANALYSIS
         # --------------------------------------
@@ -2317,41 +2278,66 @@ elif st.session_state.active_page == "Analytics":
 
                 st.markdown("#### 🧠 Study Tools Activity")
 
-                quiz_preferences = st.session_state.get(
-                    "quiz_preferences"
+                recent_quizzes = get_recent_quiz_attempts(
+                    limit=3,
+                    document_name=document_name
                 )
 
-                flashcard_preferences = st.session_state.get(
-                    "flashcard_preferences"
+                recent_reviews = get_recent_flashcard_reviews(
+                    limit=3,
+                    document_name=document_name
                 )
 
-                if quiz_preferences:
+                # Quiz Activity
+                with st.expander(
+                    f"📝 Recent Quiz Attempts ({len(recent_quizzes)})",
+                    expanded=False
+                ):
 
-                    st.markdown("**Quiz preferences saved**")
+                    if recent_quizzes:
 
-                    st.write(
-                        f"{quiz_preferences['question_count']} questions "
-                        f"· {quiz_preferences['difficulty']} difficulty"
-                    )
+                        for quiz in recent_quizzes:
 
-                else:
+                            st.markdown(
+                                f"**{quiz['document_name']}**"
+                            )
 
-                    st.caption("No quiz preferences saved yet.")
+                            st.caption(
+                                f"{quiz['score']}/{quiz['total_questions']} correct "
+                                f"· {quiz['percentage']:.1f}% "
+                                f"· {quiz['difficulty']}"
+                            )
+
+                            st.caption(quiz["created_at"])
+
+                    else:
+                        st.info("No quiz attempts yet.")
 
                 st.divider()
 
-                if flashcard_preferences:
+                # Flashcard Activity
+                with st.expander(
+                    f"🗂️ Recent Flashcard Reviews ({len(recent_reviews)})",
+                    expanded=False
+                ):
 
-                    st.markdown("**Flashcard preferences saved**")
+                    if recent_reviews:
 
-                    st.write(
-                        f"{flashcard_preferences['card_count']} flashcards"
-                    )
+                        for review in recent_reviews:
 
-                else:
+                            st.markdown(
+                                f"**{review['topic']}**"
+                            )
 
-                    st.caption("No flashcard preferences saved yet.")
+                            st.caption(
+                                f"{review['review_status']} "
+                                f"· {review['document_name']}"
+                            )
 
+                            st.caption(review["question"])
+
+                    else:
+                        st.info("No flashcard reviews yet.")
         st.divider()
 
         # --------------------------------------
@@ -2360,67 +2346,34 @@ elif st.session_state.active_page == "Analytics":
 
         st.subheader("🏆 Learning Performance")
 
-        quiz_attempts = st.session_state.get(
-            "quiz_attempts", []
-        )
+        performance1, performance2, performance3, performance4 = st.columns(4)
 
-        total_attempts = len(quiz_attempts)
+        with performance1:
+            st.metric(
+                "Quizzes Completed",
+                quiz_stats["total_attempts"]
+            )
 
-        if total_attempts > 0:
+        with performance2:
+            st.metric(
+                "Average Score",
+                f"{quiz_stats['average_score']:.1f}%"
+                if quiz_stats["average_score"] is not None
+                else "—"
+            )
 
-            scores = [
-                attempt["score"]
-                for attempt in quiz_attempts
-                if isinstance(attempt, dict)
-                and isinstance(attempt.get("score"), (int, float))
-            ]
+        with performance3:
+            st.metric(
+                "Cards Known",
+                flashcard_stats["known_cards"]
+            )
 
-            performance1, performance2, performance3 = st.columns(3)
-
-            with performance1:
-                st.metric(
-                    "Quizzes Completed",
-                    total_attempts
-                )
-
-            with performance2:
-                st.metric(
-                    "Average Score",
-                    f"{sum(scores) / len(scores):.1f}%"
-                    if scores else "—"
-                )
-
-            with performance3:
-                st.metric(
-                    "Best Score",
-                    f"{max(scores):.1f}%"
-                    if scores else "—"
-                )
-
-        else:
-
-            with st.container(border=True):
-
-                st.markdown("### 🎯 Your performance journey starts here!")
-
-                st.write(
-                    "Complete your first quiz to start tracking "
-                    "your scores and learning performance."
-                )
-
-                if st.button(
-                    "Start a Quiz →",
-                    type="primary",
-                    use_container_width=True,
-                    key="analytics_start_quiz"
-                ):
-
-                    st.session_state.active_page = "Study Tools"
-                    st.rerun()
-
-        st.divider()
-
-       
+        with performance4:
+            st.metric(
+                "Needs Revision",
+                flashcard_stats["revision_cards"]
+            )
+            
         # --------------------------------------
         # QUICK ACTIONS
         # --------------------------------------
