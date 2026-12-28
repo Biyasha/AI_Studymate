@@ -109,28 +109,29 @@ streamlit run app.py
 
 ## 📌 Current Development Status
 
-### Stage 3 – Full Frontend Development (Streamlit UI)
+### Stage 4 – Backend Integration
 
-**Completed:**
-- PDF upload interface with document processing button.
-- Document status indicator displaying the uploaded filename and page count.
-- Chat Q&A interface with question input and source page reference section.
-- Summary tab with a summary generation button and placeholder output.
-- Quiz tab with sample multiple-choice questions, submission functionality, and score display.
-- Progress Dashboard displaying topics covered, quiz performance, and areas for improvement.
-- Session state management for document processing and quiz results.
+**Status: Completed ✅**
 
-**Note:** The frontend currently uses placeholder/dummy data for AI-generated features. Real AI and backend integration are pending.
+- PDF text extraction and processing using PyMuPDF.
+- Document chunking with page-level metadata.
+- Gemini-based text embeddings generation.
+- ChromaDB integration for persistent vector storage.
+- Semantic search for retrieving relevant document content.
+- Retrieval-Augmented Generation (RAG) for source-backed document Q&A.
+- AI-powered document summaries.
+- AI-generated quizzes and flashcards.
+- SQLite integration for learning progress and document history tracking.
 
-### Stage 4 – Upcoming: Backend Integration
+### Stage 5 – Testing and Refinement
 
-- Improve PDF processing and error handling.
-- Implement document chunking and embeddings.
-- Integrate ChromaDB for vector storage.
-- Develop source-backed document Q&A using Retrieval-Augmented Generation (RAG).
-- Implement AI-powered summaries, quizzes, and flashcards.
-- Implement learning progress tracking using SQLite.
+**Status: In Progress 🚀**
 
+- Organized automated test scripts in the `tests/` directory.
+- Tested PDF processing, chunking, embeddings, and semantic search.
+- Verified AI Assistant, Smart Summary, Quiz, Flashcards, and Analytics.
+- Improved application error handling and session state management.
+- Refining project documentation and GitHub repository structure.
 
 
 ## 🎯 Project Goal
