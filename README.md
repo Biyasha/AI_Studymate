@@ -35,20 +35,30 @@ The project is being developed incrementally, starting with PDF processing and A
 
 *The embedding model and complete RAG architecture will be finalized during further development.*
 
-## 📁 Repository Structure
+
+## 📂 Project Structure
 
 ```text
-AI-StudyMate/
+AI_StudyMate/
 │
-├── docs/
-│   ├── AI_StudyMate_Planning_Report.pdf
-│   └── AI_StudyMate_Architecture.png
+├── app.py                  # Streamlit frontend application
+├── backend.py              # Backend logic and AI integrations
 │
-├── app.py                  # Streamlit PDF upload and text extraction
-├── test_ai.py              # Gemini API connection test
-├── test_pdf.py             # PyMuPDF installation test
+├── tests/                  # Project test scripts
+│   ├── test_ai.py
+│   ├── test_pdf.py
+│   ├── test_chromadb.py
+│   ├── test_chunking.py
+│   ├── test_database.py
+│   ├── test_embeddings.py
+│   ├── test_flashcards.py
+│   ├── test_quiz.py
+│   ├── test_search.py
+│   └── test_summary.py
 │
-├── .env.example            # Environment variable template
+├── docs/                   # Project documentation
+│
+├── .env.example            # Example environment configuration
 ├── .gitignore              # Git ignored files configuration
 ├── requirements.txt        # Python dependencies
 └── README.md               # Project documentation
