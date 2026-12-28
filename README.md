@@ -35,7 +35,6 @@ The project is being developed incrementally, starting with PDF processing and A
 
 *The embedding model and complete RAG architecture will be finalized during further development.*
 
-
 ## 📂 Project Structure
 
 ```text
