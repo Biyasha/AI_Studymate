@@ -27,7 +27,9 @@ from backend import (
     get_document_count,
     get_document_quiz_statistics,
     get_document_flashcard_statistics,
-    get_document_content
+    get_document_content,
+    get_weak_topics,
+    save_topic_performance
 )
 
 st.set_page_config(
@@ -777,6 +779,51 @@ if st.session_state.active_page == "Home":
                 f"{average_score:.1f}%"
                 if average_score is not None else "—"
             )
+
+    # ==========================
+    # WEAK TOPICS
+    # ==========================
+
+    st.write("")
+    st.subheader("🎯 Topics That Need Improvement")
+
+    weak_topics = get_weak_topics(st.session_state.document_name)
+
+    if weak_topics:
+
+        for topic, incorrect, correct, last_attempted in weak_topics:
+
+            total_attempts = incorrect + correct
+
+            if total_attempts > 0:
+                accuracy = (correct / total_attempts) * 100
+            else:
+                accuracy = 0
+
+            with st.container(border=True):
+
+                st.markdown(f"### 📚 {topic}")
+
+                col1, col2, col3 = st.columns(3)
+
+                with col1:
+                    st.metric("Incorrect", incorrect)
+
+                with col2:
+                    st.metric("Correct", correct)
+
+                with col3:
+                    st.metric("Accuracy", f"{accuracy:.1f}%")
+
+                st.progress(accuracy / 100)
+
+                st.caption(f"Last attempted: {last_attempted}")
+
+    else:
+        st.info(
+            "No weak topics recorded yet. "
+            "Complete a quiz to track your learning progress."
+        )
     # QUICK ACCESS SECTION
 
     st.write("")
@@ -1204,7 +1251,7 @@ if st.session_state.active_page == "AI Assistant":
 
                         answer = result["answer"]
 
-                        if result["sources"]:
+                        if result["sources"] and answer != "Sorry, this is not in the uploaded notes.":
                             source_text = ", ".join(
                                 str(page) for page in result["sources"]
                             )
@@ -1437,6 +1484,7 @@ elif st.session_state.active_page == "Study Tools":
 
                                 # Save quiz attempt to SQLite
                                 try:
+                                    # Save overall quiz performance
                                     save_quiz_attempt(
                                         document_name=st.session_state.document_name,
                                         score=score,
@@ -1444,12 +1492,26 @@ elif st.session_state.active_page == "Study Tools":
                                         difficulty=difficulty
                                     )
 
+                                    # Save individual topic performance
+                                    for index, question in enumerate(questions):
+
+                                        selected = st.session_state.quiz_answers.get(index)
+                                        correct = question["correct_answer"]
+                                        topic = question.get("topic", "General")
+
+                                        save_topic_performance(
+                                            document_name=st.session_state.document_name,
+                                            topic=topic,
+                                            is_correct=(selected == correct)
+                                        )
+
                                     st.session_state.quiz_saved = True
 
                                 except Exception as e:
                                     st.error(f"Could not save quiz progress: {e}")
 
                                 st.rerun()
+
 
                     else:
 
@@ -1472,30 +1534,125 @@ elif st.session_state.active_page == "Study Tools":
                             st.info("Keep learning. You can improve with practice!")
 
                         # Display answer explanations
-                        st.subheader("Answer Review")
+                        # ==============================
+                        # QUIZ ANSWER REVIEW
+                        # ==============================
+
+                        st.subheader("📝 Quiz Answer Review")
+
+                        total_questions = len(questions)
 
                         for index, question in enumerate(questions):
 
                             selected = st.session_state.quiz_answers[index]
                             correct = question["correct_answer"]
+                            options = question["options"]
 
-                            st.markdown(
-                                f"**Question {index + 1}: {question['question']}**"
-                            )
+                            is_correct = selected == correct
 
-                            if selected == correct:
-                                st.success(f"Correct: {correct}")
+                            st.markdown(f"### Question {index + 1} of {total_questions}")
+
+                            # Progress bar
+                            st.progress((index + 1) / total_questions)
+
+                            st.markdown(f"**{question['question']}**")
+
+                            st.caption("Choose 1.")
+
+                            # Answer options
+                            for option in options:
+
+                                if option == correct:
+
+                                    st.markdown(
+                                        f"""
+                                        <div style="
+                                            border: 1.5px solid #16A34A;
+                                            background: #F0FDF4;
+                                            padding: 14px;
+                                            border-radius: 10px;
+                                            margin: 10px 0;
+                                            color: #166534;
+                                        ">
+                                            ✓ <b>{option}</b>
+                                            <small style="display:block;margin-left:22px;">
+                                                Correct answer
+                                            </small>
+                                        </div>
+                                        """,
+                                        unsafe_allow_html=True
+                                    )
+
+                                elif option == selected:
+
+                                    st.markdown(
+                                        f"""
+                                        <div style="
+                                            border: 1.5px solid #DC6262;
+                                            background: #FEF2F2;
+                                            padding: 14px;
+                                            border-radius: 10px;
+                                            margin: 10px 0;
+                                            color: #991B1B;
+                                        ">
+                                            ✕ <b>{option}</b>
+                                            <small style="display:block;margin-left:22px;">
+                                                Your selected answer
+                                            </small>
+                                        </div>
+                                        """,
+                                        unsafe_allow_html=True
+                                    )
+
+                                else:
+
+                                    st.markdown(
+                                        f"""
+                                        <div style="
+                                            border: 1px solid #E5E7EB;
+                                            background: #FFFFFF;
+                                            padding: 14px;
+                                            border-radius: 10px;
+                                            margin: 10px 0;
+                                            color: #374151;
+                                        ">
+                                            ○ {option}
+                                        </div>
+                                        """,
+                                        unsafe_allow_html=True
+                                    )
+
+                            # Result card
+                            if is_correct:
+                                st.success("✓ Correct answer!")
                             else:
-                                st.error(
-                                    f"Your answer: {selected or 'Not answered'}"
-                                )
-                                st.info(f"Correct answer: {correct}")
+                                st.error("✕ Incorrect answer")
 
-                            st.write(
-                                f"**Explanation:** {question['explanation']}"
+                            # Explanation card
+                            st.markdown(
+                                f"""
+                                <div style="
+                                    background: #F8FAFC;
+                                    border: 1px solid #E2E8F0;
+                                    border-radius: 12px;
+                                    padding: 18px;
+                                    margin-top: 12px;
+                                    margin-bottom: 20px;
+                                    color: #334155;
+                                ">
+                                    <b>Correct answer:</b> {correct}
+                                    <br><br>
+                                    <b>Explanation</b>
+                                    <p style="line-height:1.6;margin-bottom:0;">
+                                        {question['explanation']}
+                                    </p>
+                                </div>
+                                """,
+                                unsafe_allow_html=True
                             )
 
                             st.divider()
+
 
                         if st.button(
                             "🔄 Generate Another Quiz",

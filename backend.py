@@ -237,10 +237,19 @@ def generate_answer(question, document_name, n_results=4):
         document_name,
         n_results=n_results
     )
+    print("\n--- RAG RETRIEVAL DEBUG ---")
+
+    for match in matches:
+        print(
+            f"Page: {match['page_number']} | "
+            f"Distance: {match['distance']:.4f}"
+        )
+
+    print("---------------------------\n")
 
     if not matches:
         return {
-            "answer": "I couldn't find relevant information in your document.",
+            "answer": "Sorry, this is not in the uploaded notes.",
             "sources": []
         }
 
@@ -251,26 +260,26 @@ def generate_answer(question, document_name, n_results=4):
     )
 
     prompt = f"""
-You are AI StudyMate, a helpful learning companion.
+        You are AI StudyMate, a helpful learning companion.
 
-Answer the student's question using ONLY the information
-provided in the PDF context below.
+        Answer the student's question using ONLY the information
+        provided in the PDF context below.
 
-Instructions:
-1. Explain the answer clearly and simply.
-2. Do not invent facts that are not in the context.
-3. If the context does not contain the answer, say:
-   "I couldn't find this information in your uploaded document."
-4. Do not pretend that outside knowledge came from the PDF.
+        Instructions:
+        1. Explain the answer clearly and simply.
+        2. Do not invent facts that are not in the context.
+        3. If the context does not contain the answer, say:
+        "Sorry, this is not in the uploaded notes."
+        4. Do not pretend that outside knowledge came from the PDF.
 
-PDF CONTEXT:
-{context}
+        PDF CONTEXT:
+        {context}
 
-STUDENT QUESTION:
-{question}
+        STUDENT QUESTION:
+        {question}
 
-ANSWER:
-"""
+        ANSWER:
+        """
 
     # Generate the answer using Gemini
     client = get_embedding_client()
@@ -420,7 +429,9 @@ Requirements:
 4. Avoid duplicate questions.
 5. Do not invent information outside the document.
 6. Make questions suitable for student revision.
-
+7. Identify the main academic topic for every question.
+8. Keep topic names short, clear, and consistent.
+9. Use topics that are explicitly covered in the PDF.
 Return ONLY valid JSON in this structure:
 
 {{
@@ -434,7 +445,8 @@ Return ONLY valid JSON in this structure:
                 "Option D"
             ],
             "correct_answer": "Option A",
-            "explanation": "Explanation based on the PDF"
+            "explanation": "Explanation based on the PDF",
+            "topic": "Main topic of this question"
         }}
     ]
 }}
@@ -471,7 +483,8 @@ PDF CONTENT:
             or len(question["options"]) != 4
             or question.get("correct_answer") not in question["options"]
             or not question.get("question")
-            or not question.get("explanation")
+            or not question.get("explanation")or not question.get("explanation")
+            or not question.get("topic")
         ):
             raise ValueError("The generated quiz contains an invalid question.")
 
@@ -604,9 +617,91 @@ def initialize_database():
         )
     """)
 
+    # Weak topic tracking table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS weak_topics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            document_name TEXT NOT NULL,
+            topic TEXT NOT NULL,
+            incorrect_count INTEGER DEFAULT 1,
+            correct_count INTEGER DEFAULT 0,
+            last_attempted TEXT NOT NULL,
+            UNIQUE(document_name, topic)
+        )
+    """)
+
     connection.commit()
     connection.close()
 
+def save_topic_performance(document_name, topic, is_correct):
+    """Save and update student performance for each quiz topic."""
+
+    if not document_name or not topic:
+        return
+
+    connection = get_db_connection()
+    cursor = connection.cursor()
+
+    current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    if is_correct:
+        cursor.execute("""
+            INSERT INTO weak_topics (
+                document_name,
+                topic,
+                incorrect_count,
+                correct_count,
+                last_attempted
+            )
+            VALUES (?, ?, 0, 1, ?)
+
+            ON CONFLICT(document_name, topic)
+            DO UPDATE SET
+                correct_count = correct_count + 1,
+                last_attempted = excluded.last_attempted
+        """, (document_name, topic, current_time))
+
+    else:
+        cursor.execute("""
+            INSERT INTO weak_topics (
+                document_name,
+                topic,
+                incorrect_count,
+                correct_count,
+                last_attempted
+            )
+            VALUES (?, ?, 1, 0, ?)
+
+            ON CONFLICT(document_name, topic)
+            DO UPDATE SET
+                incorrect_count = incorrect_count + 1,
+                last_attempted = excluded.last_attempted
+        """, (document_name, topic, current_time))
+
+    connection.commit()
+    connection.close()
+
+def get_weak_topics(document_name):
+    """Retrieve weak topics for a document."""
+
+    connection = get_db_connection()
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            topic,
+            incorrect_count,
+            correct_count,
+            last_attempted
+        FROM weak_topics
+        WHERE document_name = ?
+        ORDER BY incorrect_count DESC
+    """, (document_name,))
+
+    results = cursor.fetchall()
+    connection.close()
+
+    return results
 
 def save_quiz_attempt(
     document_name,
