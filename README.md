@@ -133,7 +133,6 @@ streamlit run app.py
 - SQLite integration for learning progress and document history tracking.
 
 ### Stage 5 – Testing and Refinement
-<<<<<<< HEAD
 
 **Status: In Progress 🚀**
 
@@ -142,10 +141,9 @@ streamlit run app.py
 - Verified AI Assistant, Smart Summary, Quiz, Flashcards, and Analytics.
 - Improved application error handling and session state management.
 - Refining project documentation and GitHub repository structure.
-=======
 
 **Status: In Progress 🚀**
->>>>>>> eb6c968 (stage 4 completed)
+
 
 - Organized automated test scripts in the `tests/` directory.
 - Tested PDF processing, chunking, embeddings, and semantic search.
