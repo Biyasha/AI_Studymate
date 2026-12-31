@@ -142,14 +142,6 @@ streamlit run app.py
 - Improved application error handling and session state management.
 - Refining project documentation and GitHub repository structure.
 
-**Status: In Progress 🚀**
-
-
-- Organized automated test scripts in the `tests/` directory.
-- Tested PDF processing, chunking, embeddings, and semantic search.
-- Verified AI Assistant, Smart Summary, Quiz, Flashcards, and Analytics.
-- Improved application error handling and session state management.
-- Refining project documentation and GitHub repository structure.
 
 ## 🎯 Project Goal
 
